@@ -59,6 +59,19 @@ jobs:
       - name: Build FODMAP static site
         run: cd fodmap_frontend && python build.py
 
+      # Closed source: the game's build is in a private repo, read with a read-only deploy key (see head_elf/README.md).
+      - name: Fetch Head Elf
+        uses: actions/checkout@v4
+        with:
+          repository: DeGrandis/head-elf
+          ref: refs/tags/web-v1
+          ssh-key: ${{ secrets.HEAD_ELF_DEPLOY_KEY }}
+          path: head_elf/site
+          persist-credentials: false
+
+      - name: Check Head Elf and drop its git folder
+        run: rm -rf head_elf/site/.git && test -f head_elf/site/index.html
+
       - name: Copy docker-compose and .env to EC2
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -70,6 +83,7 @@ jobs:
             .env,
             postgres/*,
             fodmap_frontend/*,
+            head_elf/*,
             stats/*,
           target: /home/${{ secrets.EC2_USER }}/docker
 

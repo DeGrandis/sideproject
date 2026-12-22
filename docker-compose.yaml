@@ -327,6 +327,7 @@ services:
       - ./certbot/www:/var/www/certbot:ro # Shared directory for ACME challenge (read-only)
       - ./certbot/conf:/etc/letsencrypt:ro # Shared directory for certificates (read-only)
       - ./fodmap_frontend:/var/www/fodmap:ro # FODMAP static site (run build.py first)
+      - ./head_elf/site:/var/www/head_elf:ro # Head Elf, a browser game (from its private repo, see head_elf/README.md)
       - visit_logs:/var/log/nginx/visits # every site's visit log, read by the stats service
       - stats_page:/var/www/stats:ro # the page the stats service writes, served at stats.degrand.is
     logging:

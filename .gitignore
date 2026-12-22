@@ -1,3 +1,6 @@
 postgres/data/*
 auth/*.key
 auth/*.cfg
+
+# Head Elf is closed source: its build comes from a private repo at deploy time
+head_elf/site/
