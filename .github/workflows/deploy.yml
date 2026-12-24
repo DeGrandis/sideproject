@@ -81,7 +81,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeGrandis/head-elf
-          ref: refs/tags/web-v1
+          ref: refs/tags/web-v2
           ssh-key: ${{ secrets.HEAD_ELF_DEPLOY_KEY }}
           path: head_elf/site
           persist-credentials: false
