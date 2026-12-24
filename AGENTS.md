@@ -88,4 +88,5 @@
 	- Create `.env` from GitHub Secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `JWT_PUBLIC_KEY`, `RUNNING_ENV=production`) plus `IMAGE_TAG=<commit SHA>`.
 	- Build the FODMAP static site, then copy `docker-compose.yaml`, `.env`, [postgres](postgres) and `fodmap_frontend` to `/home/${EC2_USER}/docker` on EC2.
 	- On EC2: `docker compose pull`, `docker compose up -d --remove-orphans` (recreates only containers whose image or config changed), prune unused images older than 24 h, then fail the run unless every container is running and every `degrandis/*` container is on the commit's tag.
+- The Boar Season relay (`boar_relay`, boar.degrand.is, UDP 3075) is a private image from [DeGrandis/boar-relay](https://github.com/DeGrandis/boar-relay). The workflow pulls it with its own `GITHUB_TOKEN` (the package lists this repo under Manage Actions access) and passes its key from the secret `BOAR_RELAY_KEY`. To pick up a new relay, run the workflow again.
 - Any structural changes to services, image names, or required env vars should be mirrored in both [docker-compose.yaml](docker-compose.yaml) and the deploy workflow to keep local/dev and CI/CD behavior aligned.

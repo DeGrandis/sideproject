@@ -374,7 +374,31 @@ services:
         max-size: 10m
         max-file: 3
 
+  # Boar Season relay (boar.degrand.is): players of a game join each other by code. Encrypted UDP, not behind nginx; the
+  # EC2 security group must allow inbound UDP 3075. A private image, built by github.com/DeGrandis/boar-relay's own
+  # workflow, so it has no build section and isn't tied to IMAGE_TAG; set BOAR_RELAY_TAG to a commit SHA to pin one.
+  # BOAR_RELAY_KEY (a GitHub secret) is its identity: the games out there only trust that key, so it must not change.
+  boar_relay:
+    image: ghcr.io/degrandis/boar-relay:${BOAR_RELAY_TAG:-latest}
+    ports:
+      - "3075:3075/udp"
+    environment:
+      - RELAY_KEY=${BOAR_RELAY_KEY:-}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks:
+      - boar-relay # its own network: it can't reach the other services
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+
 networks:
+  boar-relay: {}
   client-side:
     driver: bridge
   server-side: {}

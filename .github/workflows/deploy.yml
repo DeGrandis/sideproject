@@ -19,6 +19,11 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+# packages: read is for the private boar-relay image, which lets this repo's workflows read it.
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -28,6 +33,17 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      # Private image: stop here, before anything on the server changes, if it can't be pulled or its key is missing.
+      # If this fails: boar-relay's package settings > Manage Actions access > add sideproject with the role Read.
+      - name: Check the Boar Season relay
+        env:
+          RELAY_KEY: ${{ secrets.BOAR_RELAY_KEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -n "$RELAY_KEY" || { echo "The secret BOAR_RELAY_KEY is missing."; exit 1; }
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker run --rm -e RELAY_KEY ghcr.io/degrandis/boar-relay:latest key
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -52,6 +68,7 @@ jobs:
           echo "POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}" > .env
           printf "JWT_SECRET=%s\n" "${{ secrets.JWT_SECRET }}" >> .env
           printf "JWT_PUBLIC_KEY=%s\n" "${{ secrets.JWT_PUBLIC_KEY }}" >> .env
+          printf "BOAR_RELAY_KEY=%s\n" "${{ secrets.BOAR_RELAY_KEY }}" >> .env
           echo "RUNNING_ENV=production" >> .env
           echo "IMAGE_TAG=${{ github.sha }}" >> .env
           # Add other env vars as needed
@@ -89,7 +106,11 @@ jobs:
 
       - name: Deploy on EC2 via SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }} # stops working when this run ends
         with:
+          envs: GHCR_USER,GHCR_TOKEN
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
@@ -108,7 +129,11 @@ jobs:
             echo "Disk after cleanup:  $(df -h / | awk 'NR==2 {print $4 " free of " $2}')"
 
             # Pull this commit's images, then recreate only the containers whose image or config changed.
+            # The login is only for the private boar-relay image, and is removed again right after.
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin 2>/dev/null
             $DC pull
+            docker logout ghcr.io >/dev/null
             $DC up -d --remove-orphans
             # Remove the images the old containers used; images in use are kept.
             docker image prune -af >/dev/null
