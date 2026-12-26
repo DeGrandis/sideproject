@@ -36,6 +36,7 @@ LOG = "/logs/visits.log"
 QUESTIONS = "/logs/questions.log"
 DATA = "/data"
 PAGE = "/page/index.html"
+BOAR_PAGE = "/page/boar/index.html"
 REPORTS = "/page/goaccess"  # written by the goaccess service (stats/goaccess.sh)
 CERT = "/certs/live/degrand.is/fullchain.pem"
 EVERY = int(os.environ.get("STATS_EVERY", "300"))
@@ -57,6 +58,8 @@ DEPLOY_REPO = "DeGrandis/sideproject"
 # site=compose service for the games whose lobby_created / player_joined events (in their container logs) are counted.
 GAMES = dict(g.split("=", 1) for g in os.environ.get(
     "STATS_GAMES", "trivia.degrand.is=trivia tomatotomato.degrand.is=tomatotomato").split())
+# The compose service of the Boar Season relay: it writes what the game reports, and its own traffic, into its log.
+BOAR = os.environ.get("STATS_BOAR", "boar_relay")
 QUESTIONS_SITE = "demo.proofofbasis.degrand.is"
 BOTS = re.compile(r"bot|crawl|spider|slurp|preview|headless|monitor|curl|wget|python|go-http|scan", re.I)
 KEEP_HASHES_DAYS = 35
@@ -216,6 +219,7 @@ def open_db():
         CREATE TABLE IF NOT EXISTS questions (day TEXT, time TEXT, text TEXT, page TEXT, lang TEXT, status TEXT);
         CREATE TABLE IF NOT EXISTS lobbies (site TEXT, id TEXT, day TEXT, time TEXT, name TEXT, theme TEXT,
             difficulty TEXT, players INT DEFAULT 1, PRIMARY KEY (site, id));
+        CREATE TABLE IF NOT EXISTS boar (day TEXT, kind TEXT, name TEXT, n INT, PRIMARY KEY (day, kind, name));
     """)
     try:
         db.execute("ALTER TABLE seen ADD COLUMN n INT DEFAULT 0")  # page loads per visitor, for MAX_LOADS
@@ -328,32 +332,138 @@ def ts_key(ts):
     return f"{base}.{(frac + '000000000')[:9]}"
 
 
+def new_events(db, service):
+    """The JSON lines a service has logged since the last call, as (timestamp, event)."""
+    only = urllib.parse.quote(json.dumps({"label": [f"com.docker.compose.project={PROJECT}",
+                                                    f"com.docker.compose.service={service}"]}))
+    found = docker_get(f"/containers/json?filters={only}")
+    if not found:
+        return []
+    cid = found[0]["Id"]
+    last = state(db, f"game:{service}:last", "") if state(db, f"game:{service}:cid") == cid else ""
+    since = 0
+    if last:
+        since = int(dt.datetime.fromisoformat(last[:19]).replace(tzinfo=dt.timezone.utc).timestamp())
+    out = []
+    for ts, text in docker_logs(cid, since):
+        key = ts_key(ts)
+        if key <= last:
+            continue
+        last = key
+        if not text.startswith("{"):
+            continue
+        try:
+            e = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            out.append((ts, e))
+    set_state(db, f"game:{service}:cid", cid)
+    set_state(db, f"game:{service}:last", last)
+    return out
+
+
+def boar_add(db, day, kind, name, n=1):
+    """Adds to a day's total. The names come from players' games, so a day takes only so many different ones."""
+    if n <= 0:
+        return
+    if (not db.execute("SELECT 1 FROM boar WHERE day = ? AND kind = ? AND name = ?", (day, kind, name)).fetchone()
+            and db.execute("SELECT count(*) FROM boar WHERE day = ? AND kind = ?", (day, kind)).fetchone()[0] >= 60):
+        name = "Other"
+    db.execute("INSERT INTO boar VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n", (day, kind, name, n))
+
+
+def whole(v, top):
+    """A number from outside, between 0 and top."""
+    try:
+        return max(0, min(top, int(v)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def boar_report(db, day, text):
+    """One line from a player's game: "what|name:value|...". Anybody could send one, so nothing in it is taken as it is."""
+    what, *rest = str(text).split("|")
+    f = {k: v for k, _, v in (r.partition(":") for r in rest)}
+
+    def name(key):
+        v = f.get(key, "")
+        return v if re.fullmatch(r"[A-Za-z0-9 .'&-]{1,40}", v) else "?"
+
+    if what in ("start", "day"):
+        for c, kind in (("n", "new"), ("d", "day"), ("w", "week"), ("m", "month")):
+            if c in f.get("first", ""):
+                boar_add(db, day, "first", kind)
+        if what == "start":
+            boar_add(db, day, "starts", "")
+            mins = whole(f.get("mins"), 1440)
+            if mins:
+                boar_add(db, day, "sessions", "")
+                boar_add(db, day, "session minutes", "", mins)
+        if "d" in f.get("first", ""):  # once a day for each player, so these count players
+            for key in ("os", "quality", "game"):
+                boar_add(db, day, key, name(key))
+    elif what == "job":
+        end = f.get("end") if f.get("end") in ("won", "lost", "left") else "left"
+        secs = whole(f.get("secs"), 3 * 3600)
+        boar_add(db, day, "player seconds", "", secs)
+        boar_add(db, day, "boars", "", whole(f.get("boars"), 2000))
+        fps = whole(f.get("fps"), 1000)
+        if fps:
+            boar_add(db, day, "fps", "under 30" if fps < 30 else "30 to 59" if fps < 60 else "60 to 119" if fps < 120 else "120 and up")
+        if f.get("host") == "1":  # one player of each team speaks for the job
+            boar_add(db, day, "job", end)
+            boar_add(db, day, "job seconds", "", secs)
+            boar_add(db, day, "mode", name("mode"))
+            boar_add(db, day, "map", name("map"))
+            if end == "won":
+                boar_add(db, day, "map won", name("map"))
+            boar_add(db, day, "team", str(max(1, whole(f.get("players"), 4))))
+            no = whole(f.get("no"), 12)
+            if no:
+                boar_add(db, day, "season job", str(no))
+                if end == "lost":
+                    boar_add(db, day, "season job lost", str(no))
+    elif what == "guns":
+        for i in range(4):
+            if f.get(f"g{i}"):
+                boar_add(db, day, "gun", name(f"g{i}"), whole(f.get(f"n{i}"), 2000))
+    elif what == "season":
+        boar_add(db, day, "season", "won" if f.get("won") == "1" else "lost")
+    elif what == "oops":
+        boar_add(db, day, "oops", f"{name('what')} in {name('where')}")
+
+
+def read_boar(db):
+    """Adds the Boar Season relay's new log lines: reports from the games, online games that ended, and its traffic."""
+    try:
+        for ts, e in new_events(db, BOAR):
+            day, kind = ts[:10], e.get("event")
+            if kind == "report":
+                boar_report(db, day, e.get("text"))
+            elif kind == "closed":
+                boar_add(db, day, "online", "public" if e.get("public") else "private")
+                boar_add(db, day, "online players", "", whole(e.get("players"), 32))
+            elif kind == "minute":
+                boar_add(db, day, "bytes", "", whole(e.get("bytes"), 10**12))
+                boar_add(db, day, "dropped", "", whole(e.get("dropped"), 10**9))
+                n = whole(e.get("players"), 10**6)
+                db.execute("INSERT INTO boar VALUES (?, 'most online', '', ?) ON CONFLICT DO UPDATE SET n = max(n, excluded.n)",
+                           (day, max(n, whole(e.get("most"), 10**6))))
+                set_state(db, "boar:now", json.dumps({"at": ts[:19], "players": n, "rooms": whole(e.get("rooms"), 10**6),
+                                                      "left": whole(e.get("left"), 100)}))
+    except Exception as e:
+        log("boar season", e)
+    db.execute("DELETE FROM boar WHERE day < ?", (str(today() - dt.timedelta(days=KEEP_LOBBIES_DAYS)),))
+    db.commit()
+
+
 def read_games(db):
     """Adds the games' new lobby_created and player_joined events from their container logs. Docker keeps a
     container's log only until it's recreated (every deploy), so events are collected as they happen."""
     for site, service in GAMES.items():
         try:
-            only = urllib.parse.quote(json.dumps({"label": [f"com.docker.compose.project={PROJECT}",
-                                                            f"com.docker.compose.service={service}"]}))
-            found = docker_get(f"/containers/json?filters={only}")
-            if not found:
-                continue
-            cid = found[0]["Id"]
-            last = state(db, f"game:{service}:last", "") if state(db, f"game:{service}:cid") == cid else ""
-            since = 0
-            if last:
-                since = int(dt.datetime.fromisoformat(last[:19]).replace(tzinfo=dt.timezone.utc).timestamp())
-            for ts, text in docker_logs(cid, since):
-                key = ts_key(ts)
-                if key <= last:
-                    continue
-                last = key
-                if not text.startswith("{"):
-                    continue
-                try:
-                    e = json.loads(text)
-                except ValueError:
-                    continue
+            for ts, e in new_events(db, service):
                 if e.get("event") == "lobby_created":
                     db.execute("INSERT OR IGNORE INTO lobbies (site, id, day, time, name, theme, difficulty) "
                                "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -362,8 +472,6 @@ def read_games(db):
                 elif e.get("event") == "player_joined":
                     db.execute("UPDATE lobbies SET players = players + 1 WHERE site = ? AND id = ?",
                                (site, str(e.get("lobbyId"))))
-            set_state(db, f"game:{service}:cid", cid)
-            set_state(db, f"game:{service}:last", last)
         except Exception as e:
             log("game", service, e)
     db.execute("DELETE FROM lobbies WHERE day < ?", (str(today() - dt.timedelta(days=KEEP_LOBBIES_DAYS)),))
@@ -567,8 +675,96 @@ def card(label, value, note="", cls=""):
             f'<div class="note">{note}</div></div>')
 
 
+def render_boar(db):
+    """Boar Season's own page: players, jobs, what they play and how well it runs."""
+    t = today()
+    day, d7, d30 = str(t), str(t - dt.timedelta(days=6)), str(t - dt.timedelta(days=29))
+    monday, first = str(t - dt.timedelta(days=t.weekday())), str(t.replace(day=1))
+
+    def total(kind, since, name=None):
+        return db.execute("SELECT coalesce(sum(n), 0) FROM boar WHERE kind = ? AND day >= ? AND (? IS NULL OR name = ?)",
+                          (kind, since, name, name)).fetchone()[0]
+
+    def names(kind, n=8, order="s DESC, name"):
+        return db.execute(f"SELECT name, sum(n) s FROM boar WHERE kind = ? AND day >= ? GROUP BY name ORDER BY {order} LIMIT ?",
+                          (kind, d30, n)).fetchall()
+
+    def three(kind, name=None):
+        return f'{num(total(kind, d7, name))} in 7 days · {num(total(kind, d30, name))} in 30 days'
+
+    def percent(a, b):
+        return f"{a / b:.0%}" if b else "–"
+
+    def lst(title, items, show=num):
+        rows = "".join(f'<li><span>{esc(n)}</span><b>{esc(show(c))}</b></li>' for n, c in items)
+        return f'<div><h4>{title}</h4>' + (f"<ol>{rows}</ol>" if rows else '<p class="muted">Nothing yet.</p>') + "</div>"
+
+    def share(kind, n=6, order="s DESC, name", label=str):
+        items = names(kind, n, order)
+        everything = total(kind, d30)
+        return [(label(k), percent(c, everything)) for k, c in items]
+
+    try:
+        now = json.loads(state(db, "boar:now", "null"))
+        fresh = now and dt.datetime.fromisoformat(now["at"]) > dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(minutes=8)
+    except (ValueError, KeyError, TypeError):
+        now, fresh = None, False
+    online = now["players"] if fresh else 0
+    rooms = now["rooms"] if fresh else 0
+    left = now["left"] if fresh else 100
+    jobs, won = total("job", d30), total("job", d30, "won")
+    hours = [total("player seconds", s) / 3600 for s in (day, d7, d30)]
+    sessions, games = total("sessions", d30), total("online", d30)
+    oops = total("oops", d7)
+    mb = [total("bytes", s) / 1e6 for s in (day, d30)]
+    days = {d: n for d, n in db.execute("SELECT day, n FROM boar WHERE kind = 'first' AND name = 'day' AND day >= ?", (d30,))}
+    per_day = [days.get(str(t - dt.timedelta(days=i)), 0) for i in range(29, -1, -1)]
+    trend = spark(per_day).replace('class="spark"', 'class="spark big" preserveAspectRatio="none"')
+    players = "".join([
+        card("Players today", num(total("first", day, "day")), f'{num(total("first", monday, "week"))} this week · {num(total("first", first, "month"))} this month'),
+        card("New players", num(total("first", day, "new")), f'today · {three("first", "new")}'),
+        card("Online now", num(online), f'{num(rooms)} game{"" if rooms == 1 else "s"} · most today {num(total("most online", day))}'),
+        card("A sitting lasts", f'{total("session minutes", d30) / sessions:.0f} min' if sessions else "–", "on average, 30 days"),
+        card("Players a day", trend, f"last 30 days · most in a day {num(max(per_day))}", "wide"),
+    ])
+    hunting = "".join([
+        card("Jobs", num(total("job", day)), f'today · {three("job")}'),
+        card("Jobs won", percent(won, jobs), f'{percent(total("job", d30, "left"), jobs)} left early · 30 days'),
+        card("A job lasts", f'{total("job seconds", d30) / jobs / 60:.0f} min' if jobs else "–", "on average, 30 days"),
+        card("Hours hunted", f"{hours[0]:.1f}", f"today · {hours[1]:.1f} in 7 days · {hours[2]:.1f} in 30 days"),
+        card("Boars", num(total("boars", day)), f'today · {three("boars")}'),
+    ])
+    running = "".join([
+        card("Game errors", num(oops), "in 7 days", "warn" if oops else ""),
+        card("Online games", num(total("online", day)), f'today · {num(games)} in 30 days, {percent(total("online", d30, "public"), games)} public'),
+        card("Relay traffic", f"{mb[0]:,.0f} MB", f"today · {mb[1] / 1000:,.1f} GB in 30 days"),
+        card("Day's traffic limit", f"{left}%", "left", "warn" if left < 50 else ""),
+    ])
+    wins = dict(names("map won", 40))
+    maps = [(m, f"{num(c)} · {percent(wins.get(m, 0), c)} won") for m, c in names("map", 12)]
+    reached = [(f"Job {n}", f'{num(c)} · {percent(total("season job lost", d30, n), c)} lost')
+               for n, c in names("season job", 12, "CAST(name AS INT)")]
+    speeds = {"under 30": 0, "30 to 59": 1, "60 to 119": 2, "120 and up": 3}
+    fps = sorted(share("fps"), key=lambda x: speeds.get(x[0], 9))
+    played = "".join([
+        lst("Maps", maps, str), lst("Guns, by boars", names("gun", 12)), lst("How far seasons get", reached, str),
+        "<div>" + lst("What they play", share("mode"), str) + lst("Team size", share("team", 4, "name", lambda n: "Alone" if n == "1" else f"{n} players"), str).replace("<div>", '<div class="under">', 1) + "</div>",
+    ])
+    machines = "".join([
+        lst("Frames a second", fps, str), lst("Computers", share("os"), str), lst("Quality setting", share("quality"), str),
+        lst("Game version", share("game"), str), lst("Errors", names("oops", 8)),
+    ])
+    parts = [
+        f'<section><h2>Players</h2><div class="cards">{players}</div></section>',
+        f'<section><h2>Hunting</h2><div class="cards">{hunting}</div><div class="panel lists">{played}</div><p class="muted">Lists: last 30 days.</p></section>',
+        f'<section><h2>How well it runs</h2><div class="cards">{running}</div><div class="panel lists">{machines}</div><p class="muted">Lists: last 30 days.</p></section>',
+    ]
+    write_page(BOAR_PAGE, "Boar Season stats", '<a href="../">All sites</a>', parts,
+               "From the games themselves, through the relay: anonymous, and players can switch it off. Nobody is identified; "
+               "each game says when it is its first start of the day, week or month.")
+
+
 def render(db, box, gh):
-    now = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
     parts = []
 
     # The box
@@ -688,10 +884,18 @@ def render(db, box, gh):
         parts.append(f'<section><h2>Detailed reports</h2><p class="muted">GoAccess\'s full report for each site: '
                      f'every panel, from the same page loads, kept 400 days.</p><ul class="reports">{links}</ul></section>')
 
+    write_page(PAGE, "degrand.is stats", '<a href="boar/">Boar Season</a>', parts,
+               "Counted from nginx's logs: no cookies or scripts on the sites, and addresses are shortened before they're "
+               'written. Countries by <a href="https://db-ip.com">DB-IP</a> (CC BY 4.0).')
+    render_boar(db)
+
+
+def write_page(path, title, link, parts, footer):
+    now = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta http-equiv="refresh" content="300">
-<title>degrand.is stats</title>
+<title>{title}</title>
 <style>
 :root{{--bg:#0b0b0a;--bg2:#121210;--fg:#f3f2ea;--muted:#9b998f;--line:rgba(255,255,255,.09);--accent:#b9f04a;--bad:#ff6b5e;--warn:#f5c04a}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
@@ -715,18 +919,19 @@ summary{{cursor:pointer;font-weight:600}}.lists{{display:grid;grid-template-colu
 ol{{list-style:none;margin:0;padding:0}}li{{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px solid var(--line)}}
 li span{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}footer{{color:var(--muted);font-size:12px}}
 h3{{font-size:16px;margin:0 0 10px}}.game{{margin:0 0 26px}}.game .cards{{margin-bottom:12px}}
-table.left td,table.left th{{text-align:left}}.reports{{columns:2 220px;padding-left:18px}}.reports li{{display:list-item;border:0;margin:4px 0}}td.q{{white-space:normal;min-width:280px;max-width:560px}}
+table.left td,table.left th{{text-align:left}}.reports{{columns:2 220px;padding-left:18px}}.reports li{{display:list-item;border:0;margin:4px 0}}.panel{{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:16px}}.under{{margin-top:18px}}
+.spark.big{{display:block;width:100%;height:90px;margin:8px 0}}.spark.big .line{{vector-effect:non-scaling-stroke}}td.q{{white-space:normal;min-width:280px;max-width:560px}}
 </style></head><body><main>
-<header><h1>degrand.is stats</h1><span class="muted">Updated {now}, every 5 minutes · days are UTC</span></header>
+<header><h1>{title}</h1><span class="muted">{link} · Updated {now}, every 5 minutes · days are UTC</span></header>
 {"".join(parts)}
-<footer>Counted from nginx's logs: no cookies or scripts on the sites, and addresses are shortened before they're
-written. Countries by <a href="https://db-ip.com">DB-IP</a> (CC BY 4.0).</footer>
+<footer>{footer}</footer>
 </main></body></html>
 """
-    tmp = PAGE + ".tmp"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(page)
-    os.replace(tmp, PAGE)
+    os.replace(tmp, path)
 
 
 def main():
@@ -747,6 +952,7 @@ def main():
             read_questions(db)
             if DOCKER:
                 read_games(db)
+                read_boar(db)
             empty_daily(db)
             box = {}
             try:

@@ -28,6 +28,11 @@ How it works:
   their container logs, read through `docker_status`. Docker keeps a container's log only until it's recreated (every
   deploy), so they're collected as they happen; lobbies are kept 400 days. A lobby's players are its creator plus
   everyone who joined.
+- Boar Season has its own page, `stats.degrand.is/boar/`, behind the same sign-in. Its numbers come from its relay's container log (`boar_relay`), read the same way: anonymous reports from the
+  games (starts, jobs, guns, errors; players can switch them off), online games that ended, and the relay's traffic.
+  Nobody is identified: a game itself says when it is started for the first time that day, week or month. Only daily
+  totals are kept, 400 days. The reports come from players' computers, so they can be made up; every value is checked
+  and limited before it is counted.
 - The `goaccess` service (`goaccess.sh`, GoAccess's own image) also keeps GoAccess's full report for each site, linked
   at the bottom of the page. It adds the visit log's new page loads to each site's file in its `goaccess_data` volume
   (until 20 MB, then a new file starts) and GoAccess's running totals (kept 400 days).
@@ -37,7 +42,7 @@ How it works:
 
 Settings (in `docker-compose.yaml`): `STATS_IGNORE_SITES` (not shown: the stats page and the sign-in),
 `STATS_PROJECT` (whose containers are listed), `STATS_GAMES` (site=service for the games),
-`STATS_GITHUB_REPOS`, `STATS_GITHUB_PACKAGES`.
+`STATS_BOAR` (the relay's service), `STATS_GITHUB_REPOS`, `STATS_GITHUB_PACKAGES`.
 
 ## Who can see it
 
