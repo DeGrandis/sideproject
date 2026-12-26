@@ -101,6 +101,7 @@ jobs:
             postgres/*,
             fodmap_frontend/*,
             head_elf/*,
+            boar_site/*,
             stats/*,
           target: /home/${{ secrets.EC2_USER }}/docker
 
