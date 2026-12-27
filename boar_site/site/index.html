@@ -10,54 +10,56 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="description" content="A co-op boar hunting shooter for up to four hunters. Mind the cabbages.">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#5a351b">
+<meta name="theme-color" content="#241206">
 <link rel="icon" href="a/grunt.webp" type="image/webp">
 <link rel="preload" href="a/alfa.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>document.documentElement.className = 'js'</script>
 </head>
 <body>
 <header>
-  <div id="reel" role="img" aria-label="Clips from the game: a hunter runs from forty boars, a pickup drives through a farm, a hunter throws hens that explode"><video muted playsinline class="on"></video><video muted playsinline preload="none"></video></div>
-  <div class="poster paper"><i class="pin red"></i>
-    <p>Wanted at once: up to four steady hunters</p>
+  <div id="reel" role="img" aria-label="Five boars in a police line-up. One after the other steps into the light: cabbage theft, impersonation, trespassing, noise"><video muted playsinline class="on"></video><video muted playsinline preload="none"></video><i id="flash"></i></div>
+  <div class="dusk">
     <h1><span class="t1">Boar</span> <span class="t2">Crimes</span></h1>
-    <p class="hand">Mind the cabbages</p>
-    <span class="stamp steam">Steam page to come</span>
+    <p>Co-op boar hunting for up to four</p>
+    <nav id="menu"><i class="bar"></i>
+      <a class="big" href="#evidence">Evidence</a><a class="big" href="#guns">Guns</a><a href="#wheels">Wheels</a><a href="#wanted">Wanted</a><span class="steam">Steam page to come</span>
+    </nav>
   </div>
   <button id="pause" type="button">Pause clips</button>
 </header>
 <main>
-<section class="two">
-  <div class="screen"><video muted loop playsinline preload="none" data-clip="a/four-hunters" aria-label="Four hunters hold a lane between pumpkins and tomatoes against a herd"></video></div>
-  <div class="say"><h2>Boars eat farms</h2><p>You and up to three friends get paid to stop them. One farm at a time, one season at a time.</p></div>
+<section id="evidence" class="pair">
+  <div class="hang board-hang" style="--rope:150px"><div class="screen"><video muted loop playsinline preload="none" data-clip="a/four-hunters" aria-label="Four hunters hold a lane between pumpkins and tomatoes against a herd"></video></div></div>
+  <div class="hang late" style="--rope:250px"><div class="slate"><b>No. 0041</b><h2>Boars eat farms</h2><p>You and up to three friends get paid to stop them.</p></div></div>
 </section>
 <section class="wide">
   <video muted loop playsinline preload="none" data-clip="a/pianos" aria-label="Pianos fall on boars in a pumpkin patch"></video>
-  <h2>Yes, that is a piano</h2>
+  <h2 class="strip">Yes, that is a piano</h2>
 </section>
-<section>
-  <h2>Mostly real guns</h2>
-  <div class="board three">
+<section id="guns">
+  <h2 class="strip">Mostly real guns</h2>
+  <div class="hang" style="--rope:110px"><div class="board">
     <figure><i class="pin gold"></i><div><img src="a/old-bolt-rifle.webp" alt="" loading="lazy"></div><figcaption>Hammington 700</figcaption></figure>
     <figure><i class="pin blue"></i><div><img src="a/piano-service.webp" alt="" loading="lazy"></div><figcaption>Piano Service</figcaption></figure>
     <figure><i class="pin green"></i><div><img src="a/giant-trout.webp" alt="" loading="lazy"></div><figcaption>Giant Trout</figcaption></figure>
-  </div>
+  </div></div>
 </section>
-<section class="two turn">
-  <div class="screen"><video muted loop playsinline preload="none" data-clip="a/combine" aria-label="A combine harvester drives through sheds, carts and boars"></video></div>
-  <div class="say"><h2>Bring wheels</h2><p>Some of them fly. None of them brake well.</p></div>
+<section id="wheels" class="pair turn">
+  <div class="hang late" style="--rope:210px"><div class="slate"><b>No. 0088</b><h2>Bring wheels</h2><p>Some of them fly. None of them brake well.</p></div></div>
+  <div class="drag"><i class="piglet"></i><i class="cord"></i><div class="screen"><video muted loop playsinline preload="none" data-clip="a/combine" aria-label="A combine harvester drives through sheds, carts and boars"></video></div></div>
 </section>
-<section>
-  <h2>Wanted</h2>
-  <div class="board four">
-    <figure class="want"><i class="pin red"></i><img src="a/grunt.webp" alt="" loading="lazy"><figcaption>Grunt<b>$5</b></figcaption></figure>
-    <figure class="want"><i class="pin gold"></i><img src="a/trenchcoat.webp" alt="" loading="lazy"><figcaption>Just a farmhand<b>$15</b></figcaption></figure>
-    <figure class="want"><i class="pin blue"></i><img src="a/paraboar.webp" alt="" loading="lazy"><figcaption>Paraboar<b>$9</b></figcaption></figure>
-    <figure class="want"><i class="pin green"></i><img src="a/unknown.webp" alt="The outline of something with wings" loading="lazy"><figcaption>It cannot be<b>$?</b></figcaption></figure>
+<section id="wanted">
+  <h2 class="strip">Wanted</h2>
+  <div class="row">
+    <figure style="--h:3.3"><img src="a/front-grunt.webp" alt="" loading="lazy"><figcaption class="hang"><span class="slate">Grunt<b>$5</b></span></figcaption></figure>
+    <figure style="--h:6.3"><img src="a/front-trenchcoat.webp" alt="" loading="lazy"><figcaption class="hang"><span class="slate">Just a farmhand<b>$15</b></span></figcaption></figure>
+    <figure style="--h:5.6"><img src="a/front-paraboar.webp" alt="" loading="lazy"><figcaption class="hang"><span class="slate">Paraboar<b>$9</b></span></figcaption></figure>
+    <figure style="--h:3.6"><img src="a/front-unknown.webp" alt="The outline of something with wings" loading="lazy"><figcaption class="hang"><span class="slate">It cannot be<b>$?</b></span></figcaption></figure>
   </div>
 </section>
 </main>
-<footer><img src="a/mugshot.webp" width="900" height="1148" alt="Boar Crimes: the booking photo of a boar, from the front and from the side. No. 0041, cabbage theft" loading="lazy"><span class="stamp steam paper">Steam page to come</span></footer>
+<footer><img src="a/mugshot.webp" width="900" height="1148" alt="Boar Crimes: the booking photo of a boar, from the front and from the side. No. 0041, cabbage theft" loading="lazy"><p class="strip steam">Steam page to come</p></footer>
 <script src="title.js"></script><script src="app.js"></script>
 </body>
 </html>
