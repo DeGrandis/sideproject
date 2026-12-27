@@ -89,6 +89,10 @@ jobs:
       - name: Check Head Elf and drop its git folder
         run: rm -rf head_elf/site/.git && test -f head_elf/site/index.html
 
+      # The copy below only adds files. This list tells the server which files of the boar page still belong to it.
+      - name: List the boar page's files
+        run: test -f boar_site/site/index.html && find boar_site/site -type f | sort > boar_site/files.txt
+
       - name: Copy docker-compose and .env to EC2
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -119,6 +123,12 @@ jobs:
             set -e
             cd /home/${{ secrets.EC2_USER }}/docker
             if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi
+
+            # Remove what is no longer part of the boar page (only files inside boar_site/site; the folder itself stays,
+            # nginx has it mounted). Without a proper list nothing is removed.
+            if grep -qx "boar_site/site/index.html" boar_site/files.txt; then
+              find boar_site/site -type f | { grep -vxFf boar_site/files.txt || true; } | while IFS= read -r f; do rm -- "$f"; echo "Removed $f"; done
+            fi
 
             # Make room before pulling: a full disk fails the pull, and with it the whole deploy, before anything
             # changes. Stopped containers, images no container uses (older commits) and leftover build cache go;
